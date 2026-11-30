@@ -1,9 +1,101 @@
 import SwiftUI
+import AppKit
+
+/// AppKit-backed search field that deterministically claims `firstResponder` from `WKWebView`
+/// on initial appear and on every repeated `⌘F` trigger.
+private struct AutoFocusFindField: NSViewRepresentable {
+    @Binding var text: String
+    let focusTrigger: Int
+    let onSubmit: (Bool) -> Void
+    let onCancel: () -> Void
+
+    final class FocusAwareTextField: NSTextField {
+        var pendingFocusSelectAll = true
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard window != nil else { return }
+            requestFocus(selectAll: pendingFocusSelectAll)
+        }
+
+        func requestFocus(selectAll: Bool) {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let window = self.window else { return }
+                if window.firstResponder !== self && window.firstResponder !== self.currentEditor() {
+                    window.makeFirstResponder(self)
+                }
+                if selectAll {
+                    self.currentEditor()?.selectAll(nil)
+                }
+            }
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var parent: AutoFocusFindField
+        var lastFocusTrigger: Int
+
+        init(_ parent: AutoFocusFindField) {
+            self.parent = parent
+            self.lastFocusTrigger = parent.focusTrigger
+        }
+
+        func controlTextDidChange(_ obj: Notification) {
+            guard let field = obj.object as? NSTextField else { return }
+            if parent.text != field.stringValue {
+                parent.text = field.stringValue
+            }
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+                let isShift = NSApp.currentEvent?.modifierFlags.contains(.shift) == true
+                parent.onSubmit(isShift)
+                return true
+            }
+            if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+                parent.onCancel()
+                return true
+            }
+            return false
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
+
+    func makeNSView(context: Context) -> FocusAwareTextField {
+        let field = FocusAwareTextField()
+        field.isBezeled = false
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.font = .systemFont(ofSize: 12.5)
+        field.placeholderString = "查找内容…"
+        field.usesSingleLineMode = true
+        field.lineBreakMode = .byTruncatingHead
+        field.stringValue = text
+        field.delegate = context.coordinator
+        return field
+    }
+
+    func updateNSView(_ nsView: FocusAwareTextField, context: Context) {
+        context.coordinator.parent = self
+        if nsView.stringValue != text {
+            nsView.stringValue = text
+        }
+        if context.coordinator.lastFocusTrigger != focusTrigger {
+            context.coordinator.lastFocusTrigger = focusTrigger
+            nsView.requestFocus(selectAll: true)
+        }
+    }
+}
 
 struct FindReplaceBar: View {
     @Bindable var session: DocumentSession
     @State private var showReplace: Bool = false
-    @FocusState private var isSearchFocused: Bool
 
     var body: some View {
         VStack(spacing: 8) {
@@ -24,16 +116,20 @@ struct FindReplaceBar: View {
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
 
-                TextField("查找内容…", text: $session.findQuery)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12.5))
-                    .focused($isSearchFocused)
-                    .onChange(of: session.findQuery) {
-                        session.performFind(direction: "current")
+                AutoFocusFindField(
+                    text: $session.findQuery,
+                    focusTrigger: session.findFocusTrigger,
+                    onSubmit: { isShift in
+                        session.performFind(direction: isShift ? "prev" : "next")
+                    },
+                    onCancel: {
+                        session.closeFindBar()
                     }
-                    .onSubmit {
-                        session.performFind(direction: "next")
-                    }
+                )
+                .frame(height: 18)
+                .onChange(of: session.findQuery) {
+                    session.performFind(direction: "current")
+                }
 
                 if !session.findQuery.isEmpty {
                     Text(session.findTotalCount > 0 ? "\(session.findCurrentIndex)/\(session.findTotalCount)" : "0/0")
@@ -119,9 +215,6 @@ struct FindReplaceBar: View {
         .frame(width: 340)
         .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
         .shadow(color: .black.opacity(0.12), radius: 20, y: 8)
-        .onAppear {
-            isSearchFocused = true
-        }
         .onExitCommand {
             session.closeFindBar()
         }

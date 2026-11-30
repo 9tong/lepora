@@ -98,6 +98,7 @@ final class DocumentSession {
     var findCaseSensitive: Bool = false
     var findCurrentIndex: Int = 0
     var findTotalCount: Int = 0
+    var findFocusTrigger: Int = 0
 
     // Recent files
     var recentFiles: [URL] = []
@@ -805,6 +806,7 @@ final class DocumentSession {
     // MARK: - Find & Replace
 
     func openFindBar() {
+        findFocusTrigger += 1
         withAnimation(.snappy(duration: 0.22)) {
             isFindBarVisible = true
         }
@@ -817,6 +819,9 @@ final class DocumentSession {
         findCurrentIndex = 0
         findTotalCount = 0
         bridgeController?.clearFind()
+        if let webView = bridgeController?.webView {
+            webView.window?.makeFirstResponder(webView)
+        }
     }
 
     func performFind(direction: String = "current") {

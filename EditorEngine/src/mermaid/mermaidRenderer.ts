@@ -11,7 +11,7 @@ const svgCache = new Map<string, string>();
 const MAX_SVG_CACHE = 200;
 
 function detectIsDark(): boolean {
-  const theme = document.body.dataset.theme;
+  const theme = document.documentElement.dataset.theme || document.body.dataset.theme;
   if (theme === 'dark') return true;
   if (theme === 'light' || theme === 'paper') return false;
   return window.matchMedia('(prefers-color-scheme: dark)').matches;
@@ -111,11 +111,14 @@ export async function renderMermaid(code: string): Promise<MermaidRenderResult> 
     const m = await loadMermaid();
     const id = `lepora-mermaid-${++renderSeq}`;
     const { svg } = await m.render(id, trimmed);
-    const sanitized = DOMPurify.sanitize(svg, {
+    const sanitizeConfig = {
       USE_PROFILES: { svg: true, svgFilters: true, html: true },
       ADD_TAGS: ['foreignObject'],
-      ADD_ATTR: ['dominant-baseline', 'text-anchor', 'marker-end', 'marker-start'],
-    });
+      ADD_ATTR: ['dominant-baseline', 'text-anchor', 'marker-end', 'marker-start', 'xmlns'],
+      // Allow HTML label nodes (div/span/p/br) rendered inside Mermaid's SVG <foreignObject>
+      HTML_INTEGRATION_POINTS: { foreignobject: true },
+    } as Parameters<typeof DOMPurify.sanitize>[1];
+    const sanitized = DOMPurify.sanitize(svg, sanitizeConfig);
 
     if (svgCache.size >= MAX_SVG_CACHE) {
       const first = svgCache.keys().next().value;

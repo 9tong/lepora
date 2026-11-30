@@ -1023,6 +1023,11 @@
     block-size: auto;
   }
 
+  .lepora-prose .mermaid-preview p {
+    margin: 0;
+    line-height: 1.4;
+  }
+
   .mermaid-hover-edit {
     position: absolute;
     inset-block-start: 10px;
