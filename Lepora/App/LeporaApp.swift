@@ -5,8 +5,10 @@ import AppKit
 final class LeporaAppDelegate: NSObject, NSApplicationDelegate {
     var pendingURLs: [URL] = []
     var onOpenURLs: (([URL]) -> Void)?
+    var onBeforeTerminateCheck: (() -> Void)?
     var hasUnsavedDocuments: (() -> [DocumentTab])?
     var onWillTerminate: (() -> Void)?
+    private var isAwaitingTerminationReply = false
 
     func application(_ application: NSApplication, open urls: [URL]) {
         if let handler = onOpenURLs {
@@ -25,20 +27,63 @@ final class LeporaAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        onBeforeTerminateCheck?()
         let dirtyTabs = hasUnsavedDocuments?() ?? []
-        guard !dirtyTabs.isEmpty else { return .terminateNow }
+        guard !dirtyTabs.isEmpty else {
+            onWillTerminate?()
+            return .terminateNow
+        }
+
+        if isAwaitingTerminationReply {
+            return .terminateLater
+        }
+        isAwaitingTerminationReply = true
 
         let names = dirtyTabs.prefix(3).map(\.title).joined(separator: "、")
         let suffix = dirtyTabs.count > 3 ? " 等 \(dirtyTabs.count) 篇文档" : ""
-        let alert = NSAlert()
-        alert.messageText = "仍有未保存的文档"
-        alert.informativeText = "“\(names)”\(suffix)尚未保存，确定要退出 Lepora 吗？"
-        alert.alertStyle = .warning
-        alert.addButton(withTitle: "取消退出")
-        alert.addButton(withTitle: "直接退出")
+        let infoText = "“\(names)”\(suffix)尚未保存，确定要退出 Lepora 吗？"
 
-        let res = alert.runModal()
-        return res == .alertSecondButtonReturn ? .terminateNow : .terminateCancel
+        // Use non-blocking `.terminateLater` + sheet/async presentation so AppKit never stalls
+        // inside a synchronous nested `runModal()` during termination or active UpdateCycle flushes.
+        DispatchQueue.main.async { [weak self, weak sender] in
+            guard let self, let sender else {
+                NSApplication.shared.reply(toApplicationShouldTerminate: true)
+                return
+            }
+            sender.activate(ignoringOtherApps: true)
+
+            let alert = NSAlert()
+            alert.messageText = "仍有未保存的文档"
+            alert.informativeText = infoText
+            alert.alertStyle = .warning
+            alert.addButton(withTitle: "取消退出")
+            alert.addButton(withTitle: "直接退出")
+
+            let hostWindow = [sender.keyWindow, sender.mainWindow]
+                .compactMap { $0 }
+                .first { !($0 is NSPanel) && $0.isVisible }
+
+            if let hostWindow {
+                alert.beginSheetModal(for: hostWindow) { [weak self] response in
+                    let shouldQuit = (response == .alertSecondButtonReturn)
+                    if shouldQuit {
+                        self?.onWillTerminate?()
+                    }
+                    self?.isAwaitingTerminationReply = false
+                    NSApplication.shared.reply(toApplicationShouldTerminate: shouldQuit)
+                }
+            } else {
+                let response = alert.runModal()
+                let shouldQuit = (response == .alertSecondButtonReturn)
+                if shouldQuit {
+                    self.onWillTerminate?()
+                }
+                self.isAwaitingTerminationReply = false
+                sender.reply(toApplicationShouldTerminate: shouldQuit)
+            }
+        }
+
+        return .terminateLater
     }
 }
 
@@ -56,11 +101,14 @@ struct LeporaApp: App {
                     configureWindowAppearance()
                     Self.syncAppearance(for: settings.theme)
                     Self.syncDockIcon(for: settings.theme)
+                    appDelegate.onBeforeTerminateCheck = {
+                        session.flushAutoSaveNamedTabsSynchronously()
+                    }
                     appDelegate.hasUnsavedDocuments = {
-                        session.tabs.filter(\.isDirty)
+                        session.unsavedTabsRequiringQuitConfirmation()
                     }
                     appDelegate.onWillTerminate = {
-                        session.persistSessionState()
+                        session.prepareForTermination()
                     }
                     appDelegate.onOpenURLs = { urls in
                         for url in urls {
@@ -328,7 +376,7 @@ struct LeporaApp: App {
 
     private func configureWindowAppearance() {
         DispatchQueue.main.async {
-            for window in NSApplication.shared.windows {
+            for window in NSApplication.shared.windows where !(window is NSPanel) {
                 if window.toolbar == nil {
                     window.toolbar = NSToolbar(identifier: "LeporaUnifiedToolbar")
                 }

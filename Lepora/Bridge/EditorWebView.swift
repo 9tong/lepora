@@ -73,7 +73,7 @@ final class LeporaWKWebView: WKWebView {
 @MainActor
 final class EditorBridgeController: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     weak var webView: LeporaWKWebView?
-    unowned let session: DocumentSession
+    weak var session: DocumentSession?
     let settings: AppSettings
 
     private var isEditorReady = false
@@ -85,10 +85,20 @@ final class EditorBridgeController: NSObject, WKScriptMessageHandler, WKNavigati
         super.init()
     }
 
+    func teardown() {
+        isEditorReady = false
+        pendingLoad = nil
+        webView?.stopLoading()
+        webView?.navigationDelegate = nil
+        webView?.configuration.userContentController.removeScriptMessageHandler(forName: "lepora")
+        webView = nil
+    }
+
     // MARK: - JS -> Swift Messages
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let dict = message.body as? [String: Any],
+        guard let session,
+              let dict = message.body as? [String: Any],
               let type = dict["type"] as? String else {
             return
         }
@@ -302,9 +312,9 @@ final class EditorBridgeController: NSObject, WKScriptMessageHandler, WKNavigati
         }
         if url.isFileURL {
             if ImageAssetManager.supportedImageExtensions.contains(url.pathExtension.lowercased()) {
-                session.insertImageFile(url)
+                session?.insertImageFile(url)
             } else {
-                session.openURL(url)
+                session?.openURL(url)
             }
             decisionHandler(.cancel)
             return
@@ -394,5 +404,9 @@ struct EditorWebView: NSViewRepresentable {
     func updateNSView(_ nsView: LeporaWKWebView, context: Context) {
         // Trigger reactive preference synchronization whenever observed settings change
         context.coordinator.applyPreferences(settings.bridgePayload)
+    }
+
+    static func dismantleNSView(_ nsView: LeporaWKWebView, coordinator: EditorBridgeController) {
+        coordinator.teardown()
     }
 }

@@ -902,6 +902,68 @@ final class DocumentSession {
 
     // MARK: - Session Persistence & Restoration
 
+    /// Flushes any dirty file-backed tabs synchronously when auto-save is enabled
+    /// so quitting right after editing saves directly to disk without stalling on alerts or IPC.
+    func flushAutoSaveNamedTabsSynchronously() {
+        syncActiveTabSnapshot()
+        guard AppSettings.shared.autoSave else { return }
+
+        for idx in tabs.indices {
+            guard tabs[idx].isDirty, let url = tabs[idx].fileURL else { continue }
+            if (try? tabs[idx].markdown.write(to: url, atomically: true, encoding: .utf8)) != nil {
+                lastDiskSaveDate = Date()
+                tabs[idx].isDirty = false
+                if tabs[idx].id == activeTabID {
+                    isDirty = false
+                }
+            }
+        }
+    }
+
+    /// Returns only tabs that genuinely risk losing work on quit (unsaved file-backed tabs
+    /// when auto-save is off or failed, or oversized untitled drafts > 512 KB).
+    /// Normal untitled drafts (<= 512 KB) are persisted and restored seamlessly on next launch.
+    func unsavedTabsRequiringQuitConfirmation() -> [DocumentTab] {
+        syncActiveTabSnapshot()
+        return tabs.filter { tab in
+            guard tab.isDirty else { return false }
+            if tab.fileURL != nil {
+                return true
+            }
+            if tab.isWelcomePlaceholder {
+                return false
+            }
+            return tab.markdown.utf8.count > 524_288
+        }
+    }
+
+    /// Releases background tasks, file watchers, pre-warmed XPC open panel, and WebView bridge cleanly.
+    func prepareForTermination() {
+        autoSaveTask?.cancel()
+        autoSaveTask = nil
+        draftPersistTask?.cancel()
+        draftPersistTask = nil
+        fileTreeScanTask?.cancel()
+        fileTreeScanTask = nil
+        typingIdleTask?.cancel()
+        typingIdleTask = nil
+        toastTask?.cancel()
+        toastTask = nil
+
+        persistSessionState()
+        watcher.stop()
+
+        if let panel = reusableOpenPanel {
+            if panel.isVisible {
+                panel.cancel(nil)
+            }
+            panel.orderOut(nil)
+            reusableOpenPanel = nil
+        }
+
+        bridgeController?.teardown()
+    }
+
     func persistSessionState() {
         syncActiveTabSnapshot()
         var snapshots: [PersistedTabSnapshot] = []
