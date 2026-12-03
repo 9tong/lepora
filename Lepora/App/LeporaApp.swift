@@ -5,16 +5,42 @@ import AppKit
 final class LeporaAppDelegate: NSObject, NSApplicationDelegate {
     var pendingURLs: [URL] = []
     var onOpenURLs: (([URL]) -> Void)?
+    var onReopenMainWindow: (() -> Void)?
     var onBeforeTerminateCheck: (() -> Void)?
     var hasUnsavedDocuments: (() -> [DocumentTab])?
     var onWillTerminate: (() -> Void)?
     private var isAwaitingTerminationReply = false
 
     func application(_ application: NSApplication, open urls: [URL]) {
+        bringMainWindowToFront(application)
         if let handler = onOpenURLs {
             handler(urls)
         } else {
             pendingURLs.append(contentsOf: urls)
+        }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag {
+            bringMainWindowToFront(sender)
+        }
+        return true
+    }
+
+    private func bringMainWindowToFront(_ application: NSApplication) {
+        application.activate(ignoringOtherApps: true)
+        if let mainWindow = application.windows.first(where: { win in
+            !(win is NSPanel) &&
+            win.identifier?.rawValue.contains("Settings") != true &&
+            win.title != "设置" &&
+            win.styleMask.contains(.resizable)
+        }) {
+            if mainWindow.isMiniaturized {
+                mainWindow.deminiaturize(nil)
+            }
+            mainWindow.makeKeyAndOrderFront(nil)
+        } else {
+            onReopenMainWindow?()
         }
     }
 
@@ -87,6 +113,55 @@ final class LeporaAppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+private struct MainWindowHost: View {
+    @Bindable var session: DocumentSession
+    @Bindable var settings: AppSettings
+    let appDelegate: LeporaAppDelegate
+    let onConfigureWindowAppearance: () -> Void
+
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        MainWorkspaceView(session: session, settings: settings)
+            .frame(minWidth: 780, minHeight: 540)
+            .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
+            .onAppear {
+                onConfigureWindowAppearance()
+                LeporaApp.syncAppearance(for: settings.theme)
+                LeporaApp.syncDockIcon(for: settings.theme)
+                appDelegate.onReopenMainWindow = {
+                    openWindow(id: "main")
+                }
+                appDelegate.onBeforeTerminateCheck = {
+                    session.flushAutoSaveNamedTabsSynchronously()
+                }
+                appDelegate.hasUnsavedDocuments = {
+                    session.unsavedTabsRequiringQuitConfirmation()
+                }
+                appDelegate.onWillTerminate = {
+                    session.prepareForTermination()
+                }
+                appDelegate.onOpenURLs = { urls in
+                    for url in urls {
+                        session.openURL(url)
+                    }
+                }
+                if !appDelegate.pendingURLs.isEmpty {
+                    let urls = appDelegate.pendingURLs
+                    appDelegate.pendingURLs.removeAll()
+                    for url in urls {
+                        session.openURL(url)
+                    }
+                }
+                // Silently warm up reusable NSOpenPanel right after first paint
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(700))
+                    session.prewarmOpenPanelIfNeeded()
+                }
+            }
+    }
+}
+
 @main
 struct LeporaApp: App {
     @NSApplicationDelegateAdaptor(LeporaAppDelegate.self) private var appDelegate
@@ -94,40 +169,13 @@ struct LeporaApp: App {
     @State private var settings = AppSettings.shared
 
     var body: some Scene {
-        WindowGroup {
-            MainWorkspaceView(session: session, settings: settings)
-                .frame(minWidth: 780, minHeight: 540)
-                .onAppear {
-                    configureWindowAppearance()
-                    Self.syncAppearance(for: settings.theme)
-                    Self.syncDockIcon(for: settings.theme)
-                    appDelegate.onBeforeTerminateCheck = {
-                        session.flushAutoSaveNamedTabsSynchronously()
-                    }
-                    appDelegate.hasUnsavedDocuments = {
-                        session.unsavedTabsRequiringQuitConfirmation()
-                    }
-                    appDelegate.onWillTerminate = {
-                        session.prepareForTermination()
-                    }
-                    appDelegate.onOpenURLs = { urls in
-                        for url in urls {
-                            session.openURL(url)
-                        }
-                    }
-                    if !appDelegate.pendingURLs.isEmpty {
-                        let urls = appDelegate.pendingURLs
-                        appDelegate.pendingURLs.removeAll()
-                        for url in urls {
-                            session.openURL(url)
-                        }
-                    }
-                    // Silently warm up reusable NSOpenPanel right after first paint
-                    Task { @MainActor in
-                        try? await Task.sleep(for: .milliseconds(700))
-                        session.prewarmOpenPanelIfNeeded()
-                    }
-                }
+        Window("Lepora", id: "main") {
+            MainWindowHost(
+                session: session,
+                settings: settings,
+                appDelegate: appDelegate,
+                onConfigureWindowAppearance: configureWindowAppearance
+            )
         }
         .handlesExternalEvents(matching: ["*"])
         .windowStyle(.hiddenTitleBar)

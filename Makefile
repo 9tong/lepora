@@ -13,7 +13,7 @@ debug: editor
 	chmod +x scripts/build_app.sh && ./scripts/build_app.sh Debug
 
 dmg: build
-	chmod +x scripts/package_dmg.sh && ./scripts/package_dmg.sh 1.0.5
+	chmod +x scripts/package_dmg.sh && ./scripts/package_dmg.sh 1.0.6
 
 run: debug
 	open build/Debug/Lepora.app

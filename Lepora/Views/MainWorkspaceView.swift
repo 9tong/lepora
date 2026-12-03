@@ -393,6 +393,7 @@ struct MainWorkspaceView: View {
         .onChange(of: settings.focusMode) { session.applySettings(settings) }
         .onChange(of: settings.typewriterMode) { session.applySettings(settings) }
         .onOpenURL { url in
+            NSApplication.shared.activate(ignoringOtherApps: true)
             session.openURL(url)
         }
         .onDrop(of: [.fileURL], isTargeted: nil) { providers in

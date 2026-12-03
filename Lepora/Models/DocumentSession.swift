@@ -108,6 +108,7 @@ final class DocumentSession {
 
     private let watcher = FileWatcher()
     private var reusableOpenPanel: NSOpenPanel?
+    private var openingFilePaths = Set<String>()
     private var autoSaveTask: Task<Void, Never>?
     private var draftPersistTask: Task<Void, Never>?
     private var fileTreeScanTask: Task<Void, Never>?
@@ -494,7 +495,13 @@ final class DocumentSession {
             return
         }
 
+        // Prevent duplicate tabs when NSApplicationDelegate and SwiftUI .onOpenURL both fire for the same file
+        guard openingFilePaths.insert(targetURL.path).inserted else {
+            return
+        }
+
         Task {
+            defer { openingFilePaths.remove(targetURL.path) }
             autoSaveTask?.cancel()
 
             // Read file content off the main thread so large documents never stall UI
@@ -508,6 +515,11 @@ final class DocumentSession {
                 content = text
             case .failure(let error):
                 showToast("无法读取 \(targetURL.lastPathComponent)：\(error.localizedDescription)")
+                return
+            }
+
+            if let existing = tabs.first(where: { $0.fileURL?.standardizedFileURL == targetURL }) {
+                selectTab(existing.id)
                 return
             }
 
