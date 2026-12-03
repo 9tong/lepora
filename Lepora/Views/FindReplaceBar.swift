@@ -49,6 +49,9 @@ private struct AutoFocusFindField: NSViewRepresentable {
         }
 
         func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            if textView.hasMarkedText() {
+                return false
+            }
             if commandSelector == #selector(NSResponder.insertNewline(_:)) {
                 let isShift = NSApp.currentEvent?.modifierFlags.contains(.shift) == true
                 parent.onSubmit(isShift)
@@ -83,7 +86,8 @@ private struct AutoFocusFindField: NSViewRepresentable {
 
     func updateNSView(_ nsView: FocusAwareTextField, context: Context) {
         context.coordinator.parent = self
-        if nsView.stringValue != text {
+        let hasMarkedText = (nsView.currentEditor() as? NSTextView)?.hasMarkedText() ?? false
+        if !hasMarkedText && nsView.stringValue != text {
             nsView.stringValue = text
         }
         if context.coordinator.lastFocusTrigger != focusTrigger {
@@ -216,6 +220,9 @@ struct FindReplaceBar: View {
         .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
         .shadow(color: .black.opacity(0.12), radius: 20, y: 8)
         .onExitCommand {
+            if (NSApp.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() == true {
+                return
+            }
             session.closeFindBar()
         }
     }

@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 private struct QuickEntry: Identifiable {
     enum Kind {
@@ -194,18 +195,27 @@ struct QuickOpenSheet: View {
             isFieldFocused = true
         }
         .onKeyPress(.upArrow) {
+            if (NSApp.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() == true {
+                return .ignored
+            }
             if !entries.isEmpty {
                 selectedIndex = (selectedIndex - 1 + entries.count) % entries.count
             }
             return .handled
         }
         .onKeyPress(.downArrow) {
+            if (NSApp.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() == true {
+                return .ignored
+            }
             if !entries.isEmpty {
                 selectedIndex = (selectedIndex + 1) % entries.count
             }
             return .handled
         }
         .onKeyPress(.escape) {
+            if (NSApp.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() == true {
+                return .ignored
+            }
             dismiss()
             return .handled
         }

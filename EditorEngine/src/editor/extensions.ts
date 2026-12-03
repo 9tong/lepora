@@ -7,6 +7,7 @@ import TableHeader from '@tiptap/extension-table-header';
 import { common, createLowlight } from 'lowlight';
 import { renderLatex, onMathJaxReady } from '../math/mathRenderer';
 import { renderMermaid } from '../mermaid/mermaidRenderer';
+import { createImeCompositionGuard, isEnterKey } from './imeGuard';
 import DOMPurify from 'dompurify';
 
 export const lowlight = createLowlight(common);
@@ -364,8 +365,16 @@ export const DisplayMath = Node.create({
         commitAttrs(textarea.value, delimSelect.value);
       };
 
+      const imeGuard = createImeCompositionGuard(textarea);
+
       const onKeyDown = (e: KeyboardEvent) => {
         e.stopPropagation();
+        if (imeGuard.isComposingKeyDown(e)) {
+          if (!imeGuard.isActivelyComposing(e) && isEnterKey(e)) {
+            e.preventDefault();
+          }
+          return;
+        }
         if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
           e.preventDefault();
           exitEditing(true);
@@ -434,6 +443,7 @@ export const DisplayMath = Node.create({
           return true;
         },
         destroy() {
+          imeGuard.destroy();
           unsubMathJax();
           preview.removeEventListener('click', onPreviewClick);
           textarea.removeEventListener('input', onInput);
@@ -674,8 +684,16 @@ export const MermaidBlock = Node.create({
         }
       };
 
+      const imeGuard = createImeCompositionGuard(textarea);
+
       const onKeyDown = (e: KeyboardEvent) => {
         e.stopPropagation();
+        if (imeGuard.isComposingKeyDown(e)) {
+          if (!imeGuard.isActivelyComposing(e) && isEnterKey(e)) {
+            e.preventDefault();
+          }
+          return;
+        }
         if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
           e.preventDefault();
           exitEditing(true);
@@ -741,6 +759,7 @@ export const MermaidBlock = Node.create({
           return true;
         },
         destroy() {
+          imeGuard.destroy();
           window.clearTimeout(debounceTimer);
           window.removeEventListener('lepora-theme-changed', onThemeRefresh);
           preview.removeEventListener('click', enterEdit);

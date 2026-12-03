@@ -5,6 +5,7 @@ import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { languages } from '@codemirror/language-data';
 import { syntaxHighlighting, HighlightStyle, bracketMatching } from '@codemirror/language';
 import { tags } from '@lezer/highlight';
+import { createImeCompositionGuard, isEnterKey } from './imeGuard';
 
 const leporaHighlightStyle = HighlightStyle.define([
   { tag: tags.heading1, fontWeight: '700', fontSize: '1.35em', color: 'var(--heading-color)' },
@@ -114,6 +115,17 @@ export function createSourceEditor(
 
   const view = new EditorView({ state, parent: container });
 
+  const imeGuard = createImeCompositionGuard(container);
+  const onKeyDownCapture = (event: KeyboardEvent) => {
+    if (!isEnterKey(event)) return;
+    if (!imeGuard.isComposingKeyDown(event)) return;
+    event.stopPropagation();
+    if (!imeGuard.isActivelyComposing(event)) {
+      event.preventDefault();
+    }
+  };
+  container.addEventListener('keydown', onKeyDownCapture, true);
+
   return {
     setValue(text: string) {
       const current = view.state.doc.toString();
@@ -208,6 +220,8 @@ export function createSourceEditor(
       });
     },
     destroy() {
+      container.removeEventListener('keydown', onKeyDownCapture, true);
+      imeGuard.destroy();
       view.destroy();
     },
   };

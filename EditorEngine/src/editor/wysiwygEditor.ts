@@ -28,6 +28,7 @@ import {
   searchPluginKey,
   setInlineMathEditorOpener,
 } from './extensions';
+import { createImeCompositionGuard, isEnterKey, type ImeCompositionGuard } from './imeGuard';
 import DOMPurify from 'dompurify';
 
 export interface OutlineItem {
@@ -58,6 +59,8 @@ export class LeporaWysiwygEditor {
   public readonly editor: Editor;
   private readonly host: HTMLElement;
   private readonly callbacks: WysiwygCallbacks;
+  private readonly imeGuard: ImeCompositionGuard;
+  private mathImeGuard: ImeCompositionGuard | null = null;
   private suppressUpdates = false;
   private typewriterMode = false;
   private focusMode = false;
@@ -171,6 +174,30 @@ export class LeporaWysiwygEditor {
     this.editor.registerPlugin(createFocusTrackerPlugin());
     this.editor.registerPlugin(createSearchPlugin());
 
+    // Capture IME state on host (parent of view.dom) so it runs strictly before ProseMirror's view.dom listeners
+    this.imeGuard = createImeCompositionGuard(this.host);
+    this.host.addEventListener(
+      'keydown',
+      (event: KeyboardEvent) => {
+        const target = event.target as HTMLElement | null;
+        if (!target || !this.editor.view.dom.contains(target)) return;
+        // Let block editor drawers (DisplayMath / Mermaid textareas) handle their own IME state
+        if (target.closest('textarea, input, select, .block-editor-drawer')) return;
+        if (!isEnterKey(event)) return;
+        if (!this.imeGuard.isComposingKeyDown(event)) return;
+
+        // Prevent ProseMirror / TipTap keymap & inputRules from splitting the paragraph / inserting a newline.
+        event.stopPropagation();
+        // When composition has already ended (WebKit bug 165004 trailing Enter after compositionend),
+        // also preventDefault() so native contenteditable cannot insert a newline either.
+        // While actively composing, leave default intact so the IME confirms normally.
+        if (!this.imeGuard.isActivelyComposing(event)) {
+          event.preventDefault();
+        }
+      },
+      true
+    );
+
     this.setupInlineMathPopover();
     this.setupTableToolbar();
 
@@ -238,8 +265,16 @@ export class LeporaWysiwygEditor {
       }
     });
 
+    this.mathImeGuard = createImeCompositionGuard(this.mathInput);
+
     this.mathInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === 'Escape') {
+      if (isEnterKey(e) || e.key === 'Escape') {
+        if (this.mathImeGuard?.isComposingKeyDown(e)) {
+          if (!this.mathImeGuard.isActivelyComposing(e) && isEnterKey(e)) {
+            e.preventDefault();
+          }
+          return;
+        }
         e.preventDefault();
         this.closeInlineMathPopover();
         this.editor.view.focus();
