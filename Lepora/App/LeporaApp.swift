@@ -150,6 +150,22 @@ struct LeporaApp: App {
                 }
                 .keyboardShortcut("o", modifiers: [.command, .shift])
 
+                Menu("最近打开") {
+                    if session.recentFiles.isEmpty {
+                        Text("暂无最近打开的文档")
+                    } else {
+                        ForEach(session.recentFiles, id: \.path) { url in
+                            Button(url.deletingPathExtension().lastPathComponent) {
+                                session.openFile(url)
+                            }
+                        }
+                        Divider()
+                        Button("清空最近打开") {
+                            session.clearRecentFiles()
+                        }
+                    }
+                }
+
                 Divider()
 
                 Button("保存") {
