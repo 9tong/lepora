@@ -61,17 +61,26 @@ struct DocumentTabBarView: View {
         let isHovering = (hoveredTabID == tab.id)
 
         HStack(spacing: 5) {
-            if tab.isDirty {
-                Circle()
-                    .fill(Color.accentColor)
-                    .frame(width: 5.5, height: 5.5)
-            }
+            Button {
+                session.selectTab(tab.id)
+            } label: {
+                HStack(spacing: 5) {
+                    if tab.isDirty {
+                        Circle()
+                            .fill(Color.accentColor)
+                            .frame(width: 5.5, height: 5.5)
+                    }
 
-            Text(tab.title)
-                .font(.system(size: 11.8, weight: isActive ? .semibold : .regular))
-                .foregroundStyle(isActive ? Color.primary : Color.secondary)
-                .lineLimit(1)
-                .frame(maxWidth: 130)
+                    Text(tab.title)
+                        .font(.system(size: 11.8, weight: isActive ? .semibold : .regular))
+                        .foregroundStyle(isActive ? Color.primary : Color.secondary)
+                        .lineLimit(1)
+                        .frame(maxWidth: 130)
+                }
+                .frame(height: 24)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
 
             Button {
                 session.closeTab(tab.id)
@@ -81,6 +90,7 @@ struct DocumentTabBarView: View {
                     .foregroundStyle(.secondary)
                     .frame(width: 14, height: 14)
                     .background(Color.primary.opacity(isHovering ? 0.08 : 0), in: Circle())
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
             .opacity((isHovering || isActive) ? 0.85 : 0)
@@ -97,10 +107,6 @@ struct DocumentTabBarView: View {
                 Capsule()
                     .fill(Color.primary.opacity(0.05))
             }
-        }
-        .contentShape(Capsule())
-        .onTapGesture {
-            session.selectTab(tab.id)
         }
         .onHover { hovering in
             hoveredTabID = hovering ? tab.id : (hoveredTabID == tab.id ? nil : hoveredTabID)

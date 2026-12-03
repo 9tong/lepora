@@ -47,30 +47,29 @@ struct LiquidGlassSidebar: View {
         !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    /// Unified, deduplicated list combining currently open documents and recently opened files.
-    private var unifiedRecentEntries: [UnifiedRecentEntry] {
-        var entries: [UnifiedRecentEntry] = []
-        var seenPaths = Set<String>()
-
-        for tab in session.tabs {
-            let path = tab.fileURL?.standardizedFileURL.path
-            if let path { seenPaths.insert(path) }
-            entries.append(
-                UnifiedRecentEntry(
-                    id: "tab-\(tab.id.uuidString)",
-                    title: tab.title,
-                    url: tab.fileURL,
-                    isActive: tab.id == session.activeTabID,
-                    isDirty: tab.isDirty,
-                    source: .openTab(tab)
-                )
+    /// Open document tabs vs closed recent files split cleanly for visual clarity (capped at 12 total).
+    private var openEntries: [UnifiedRecentEntry] {
+        session.tabs.map { tab in
+            UnifiedRecentEntry(
+                id: "tab-\(tab.id.uuidString)",
+                title: tab.title,
+                url: tab.fileURL,
+                isActive: tab.id == session.activeTabID,
+                isDirty: tab.isDirty,
+                source: .openTab(tab)
             )
         }
+    }
+
+    private var closedRecentEntries: [UnifiedRecentEntry] {
+        var seenPaths = Set(session.tabs.compactMap { $0.fileURL?.standardizedFileURL.path })
+        var entries: [UnifiedRecentEntry] = []
+        let remainingSlots = max(0, 12 - session.tabs.count)
+        guard remainingSlots > 0 else { return entries }
 
         for url in session.recentFiles {
             let std = url.standardizedFileURL
-            if seenPaths.contains(std.path) { continue }
-            seenPaths.insert(std.path)
+            if !seenPaths.insert(std.path).inserted { continue }
             entries.append(
                 UnifiedRecentEntry(
                     id: "recent-\(std.path)",
@@ -81,9 +80,17 @@ struct LiquidGlassSidebar: View {
                     source: .recentFile(std)
                 )
             )
+            if entries.count >= remainingSlots { break }
         }
+        return entries
+    }
 
-        return Array(entries.prefix(12))
+    private var duplicateTitles: Set<String> {
+        var counts: [String: Int] = [:]
+        for entry in openEntries + closedRecentEntries {
+            counts[entry.title, default: 0] += 1
+        }
+        return Set(counts.compactMap { $0.value > 1 ? $0.key : nil })
     }
 
     var body: some View {
@@ -447,13 +454,28 @@ struct LiquidGlassSidebar: View {
 
     @ViewBuilder
     private var filesContent: some View {
+        let open = openEntries
+        let closed = closedRecentEntries
+        let duplicates = duplicateTitles
+
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                // 1. Clean unified document list (no header bar)
-                if !unifiedRecentEntries.isEmpty {
+                // 1. Open documents & closed recent files separated by a subtle hairline (no text header bar)
+                if !open.isEmpty || !closed.isEmpty {
                     LazyVStack(alignment: .leading, spacing: 1.5) {
-                        ForEach(unifiedRecentEntries) { entry in
-                            recentEntryRow(entry)
+                        ForEach(open) { entry in
+                            recentEntryRow(entry, showParentFolder: duplicates.contains(entry.title))
+                        }
+
+                        if !open.isEmpty && !closed.isEmpty {
+                            Divider()
+                                .opacity(0.22)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 4)
+                        }
+
+                        ForEach(closed) { entry in
+                            recentEntryRow(entry, showParentFolder: duplicates.contains(entry.title))
                         }
                     }
                     .padding(.horizontal, 8)
@@ -529,43 +551,98 @@ struct LiquidGlassSidebar: View {
     }
 
     @ViewBuilder
-    private func recentEntryRow(_ entry: UnifiedRecentEntry) -> some View {
+    private func recentEntryRow(_ entry: UnifiedRecentEntry, showParentFolder: Bool) -> some View {
         let isHovered = (hoveredEntryID == entry.id)
+        let isOpenTab: Bool = {
+            if case .openTab = entry.source { return true }
+            return false
+        }()
 
-        HStack(spacing: 6) {
-            if entry.isDirty {
-                Circle()
-                    .fill(Color.accentColor)
-                    .frame(width: 6, height: 6)
-            } else {
-                Image(systemName: entry.url == nil ? "doc" : "doc.text")
-                    .font(.system(size: 11))
-                    .foregroundStyle(entry.isActive ? Color.accentColor : Color.secondary)
-            }
-
-            Text(entry.title)
-                .font(.system(size: 12.2, weight: entry.isActive ? .semibold : .regular))
-                .foregroundStyle(entry.isActive ? Color.primary : Color.primary.opacity(0.82))
-                .lineLimit(1)
-
-            Spacer(minLength: 4)
-
-            if case .openTab(let tab) = entry.source, (isHovered || entry.isActive) {
-                Button {
-                    session.closeTab(tab.id)
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 16, height: 16)
-                        .background(Color.primary.opacity(isHovered ? 0.08 : 0), in: Circle())
+        HStack(spacing: 4) {
+            Button {
+                switch entry.source {
+                case .openTab(let tab):
+                    session.selectTab(tab.id)
+                case .recentFile(let url):
+                    session.openFile(url)
                 }
-                .buttonStyle(.plain)
-                .help("关闭标签页 (⌘W)")
+            } label: {
+                HStack(spacing: 6) {
+                    if entry.isDirty {
+                        Circle()
+                            .fill(Color.accentColor)
+                            .frame(width: 6, height: 6)
+                    } else {
+                        Image(systemName: entry.url == nil ? "doc" : "doc.text")
+                            .font(.system(size: 11))
+                            .foregroundStyle(
+                                entry.isActive
+                                    ? Color.accentColor
+                                    : (isOpenTab ? Color.secondary : Color.secondary.opacity(0.55))
+                            )
+                    }
+
+                    Text(entry.title)
+                        .font(.system(size: 12.2, weight: entry.isActive ? .semibold : .regular))
+                        .foregroundStyle(
+                            entry.isActive
+                                ? Color.primary
+                                : (isOpenTab ? Color.primary.opacity(0.84) : Color.secondary.opacity(0.76))
+                        )
+                        .lineLimit(1)
+
+                    if showParentFolder, let parentName = entry.url?.deletingLastPathComponent().lastPathComponent, !parentName.isEmpty {
+                        Text(parentName)
+                            .font(.system(size: 10))
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+
+                    Spacer(minLength: 2)
+                }
+                .padding(.vertical, 5)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            switch entry.source {
+            case .openTab(let tab):
+                if isHovered || entry.isActive {
+                    Button {
+                        session.closeTab(tab.id)
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 18, height: 18)
+                            .background(Color.primary.opacity(isHovered ? 0.08 : 0), in: Circle())
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("关闭标签页 (⌘W)")
+                }
+
+            case .recentFile(let url):
+                if isHovered {
+                    Button {
+                        withAnimation(.snappy(duration: 0.18)) {
+                            session.removeRecentFile(url)
+                        }
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(.tertiary)
+                            .frame(width: 18, height: 18)
+                            .background(Color.primary.opacity(0.08), in: Circle())
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("从侧边栏移除")
+                }
             }
         }
         .padding(.horizontal, 8)
-        .padding(.vertical, 5)
         .background {
             if entry.isActive {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -575,27 +652,45 @@ struct LiquidGlassSidebar: View {
                     .fill(Color.primary.opacity(0.05))
             }
         }
-        .contentShape(Rectangle())
-        .onTapGesture {
-            switch entry.source {
-            case .openTab(let tab):
-                session.selectTab(tab.id)
-            case .recentFile(let url):
-                session.openFile(url)
-            }
-        }
+        .help(entry.url?.path ?? entry.title)
         .onHover { hovering in
             hoveredEntryID = hovering ? entry.id : (hoveredEntryID == entry.id ? nil : hoveredEntryID)
         }
         .contextMenu {
-            if case .openTab(let tab) = entry.source {
+            switch entry.source {
+            case .openTab(let tab):
                 Button("关闭标签页") {
                     session.closeTab(tab.id)
                 }
-            }
-            if let url = entry.url {
+                if entry.url != nil {
+                    Button("关闭并从列表移除") {
+                        session.closeTabAndRemoveFromRecent(tab.id)
+                    }
+                }
+                if let url = entry.url {
+                    Divider()
+                    Button("在 Finder 中显示") {
+                        NSWorkspace.shared.activateFileViewerSelecting([url])
+                    }
+                }
+            case .recentFile(let url):
+                Button("打开") {
+                    session.openFile(url)
+                }
+                Button("从列表移除") {
+                    withAnimation(.snappy(duration: 0.18)) {
+                        session.removeRecentFile(url)
+                    }
+                }
+                Divider()
                 Button("在 Finder 中显示") {
                     NSWorkspace.shared.activateFileViewerSelecting([url])
+                }
+                Divider()
+                Button("清空最近列表") {
+                    withAnimation(.snappy(duration: 0.18)) {
+                        session.clearRecentFiles()
+                    }
                 }
             }
         }

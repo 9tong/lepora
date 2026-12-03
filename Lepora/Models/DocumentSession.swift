@@ -242,15 +242,29 @@ final class DocumentSession {
 
     func closeTab(_ tabID: UUID) {
         guard tabs.contains(where: { $0.id == tabID }) else { return }
-
         Task {
-            if tabID == activeTabID {
-                await flushActiveTabFromEditor()
-            }
-            guard let freshIdx = tabs.firstIndex(where: { $0.id == tabID }) else { return }
-            let target = tabs[freshIdx]
+            await performCloseTab(tabID, removeFromRecentOnClose: false)
+        }
+    }
 
-            if target.isDirty {
+    func closeTabAndRemoveFromRecent(_ tabID: UUID) {
+        guard tabs.contains(where: { $0.id == tabID }) else { return }
+        Task {
+            await performCloseTab(tabID, removeFromRecentOnClose: true)
+        }
+    }
+
+    private func performCloseTab(_ tabID: UUID, removeFromRecentOnClose: Bool) async {
+        if tabID == activeTabID {
+            await flushActiveTabFromEditor()
+        }
+        guard let freshIdx = tabs.firstIndex(where: { $0.id == tabID }) else { return }
+        let target = tabs[freshIdx]
+
+        if target.isDirty {
+            if AppSettings.shared.autoSave, target.fileURL != nil {
+                _ = await saveTabSynchronously(tabID: tabID, silent: true)
+            } else {
                 let alert = NSAlert()
                 alert.messageText = "是否保存对“\(target.title)”的更改？"
                 alert.informativeText = "如果不保存，您所做的更改将会丢失。"
@@ -267,8 +281,11 @@ final class DocumentSession {
                     if !saved { return }
                 }
             }
+        }
 
-            removeTabWithoutPrompt(tabID)
+        removeTabWithoutPrompt(tabID)
+        if removeFromRecentOnClose, let url = target.fileURL {
+            removeRecentFile(url)
         }
     }
 
@@ -1137,12 +1154,24 @@ final class DocumentSession {
     }
 
     private func addRecentFile(_ url: URL) {
-        recentFiles.removeAll { $0 == url }
-        recentFiles.insert(url, at: 0)
+        let std = url.standardizedFileURL
+        recentFiles.removeAll { $0.standardizedFileURL.path == std.path }
+        recentFiles.insert(std, at: 0)
         if recentFiles.count > 12 {
             recentFiles = Array(recentFiles.prefix(12))
         }
         UserDefaults.standard.set(recentFiles.map(\.path), forKey: recentFilesKey)
+    }
+
+    func removeRecentFile(_ url: URL) {
+        let stdPath = url.standardizedFileURL.path
+        recentFiles.removeAll { $0.standardizedFileURL.path == stdPath }
+        UserDefaults.standard.set(recentFiles.map(\.path), forKey: recentFilesKey)
+    }
+
+    func clearRecentFiles() {
+        recentFiles.removeAll()
+        UserDefaults.standard.set([], forKey: recentFilesKey)
     }
 
     // MARK: - Rich Welcome Showcase Document
